@@ -35,7 +35,7 @@ Export your full **ChatGPT** conversations as clean, readable **Markdown** or **
 
 ---
 
-#### Method 2: Install as Userscript (Recommended)
+#### Method 2: Install as Userscript
 
 This is the safest and most convenient method:
 
@@ -45,18 +45,15 @@ This is the safest and most convenient method:
    - [Greasemonkey](https://addons.mozilla.org/en-US/firefox/addon/greasemonkey/) (Firefox)
   
 
-2. Click one of these links to install the userscript:
+2. Install the userscript from this repository:
 
       **Directly from GitHub:**
    - [Install Markdown Exporter](https://github.com/rashidazarang/chatgpt-chat-exporter/raw/master/chatgpt-markdown-exporter.user.js)
    - [Install PDF Exporter](https://github.com/rashidazarang/chatgpt-chat-exporter/raw/master/chatgpt-pdf-exporter.user.js)
-     
-   **From GreasyFork (Recommended):**
-   - [Install Markdown Exporter from GreasyFork](https://greasyfork.org/en/scripts/530789-chatgpt-chat-exporter-markdown)
-   - [Install PDF Exporter from GreasyFork](https://greasyfork.org/en/scripts/530790-chatgpt-chat-exporter-pdf)
-   
 
-3. Open ChatGPT and click the "Export as Markdown" or "Export as PDF" button that appears in the sidebar.
+   Note: the GreasyFork copies have drifted and may not match current `chatgpt.com` conversation URLs.
+
+3. Open a `https://chatgpt.com/c/...` conversation and click the floating "Export as Markdown" or "Export as PDF" button near the bottom-right corner.
 
 ### Google Gemini Conversations
 

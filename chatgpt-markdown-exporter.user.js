@@ -1,247 +1,279 @@
 // ==UserScript==
 // @name         ChatGPT Chat Exporter - Markdown
 // @namespace    https://github.com/rashidazarang/chatgpt-chat-exporter
-// @version      0.5.0
+// @version      0.6.0
 // @description  Export ChatGPT conversations to Markdown format
 // @author       rashidazarang
 // @match        https://chat.openai.com/*
 // @match        https://chatgpt.com/*
 // @match        https://chatgpt.com/c/*
+// @match        https://chatgpt.com/g/*
 // @grant        none
+// @run-at       document-idle
 // @license      MIT
 // ==/UserScript==
 
 (() => {
     'use strict';
 
+    const MESSAGE_SELECTORS = [
+        '[data-message-author-role]',
+        '[data-testid^="conversation-turn-"]',
+        'article[data-testid*="conversation-turn"]',
+        'div[data-testid="conversation-turn"]',
+        '.group\\/conversation-turn',
+        'main article',
+    ];
+
+    const CONTENT_SELECTORS = [
+        '[data-testid*="conversation-turn-content"]',
+        '[data-message-content]',
+        '.markdown',
+        '.prose',
+        '[class*="markdown"]',
+        '[class*="prose"]',
+        '.whitespace-pre-wrap',
+    ];
+
+    const TITLE_SELECTORS = [
+        'main h1',
+        'header h1',
+        '[data-testid*="conversation-title"]',
+        '[class*="conversation-title"]',
+        'title',
+    ];
+
+    const UI_REMOVE_SELECTOR = [
+        'button',
+        'svg',
+        'textarea',
+        'input',
+        'form',
+        'nav',
+        '[contenteditable="true"]',
+        '[class*="copy"]',
+        '[class*="edit"]',
+        '[class*="regenerate"]',
+        '[data-testid*="composer"]',
+    ].join(', ');
+
+    function sleep(ms) {
+        return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
     function formatDate(date = new Date()) {
         return date.toISOString().split('T')[0];
     }
 
-    function cleanMarkdown(text) {
-        return text
-            // Only escape backslashes that aren't already escaping something
-            .replace(/\\(?![\\*_`])/g, '\\\\')
-            // Clean up excessive newlines
-            .replace(/\n{3,}/g, '\n\n')
-            // Remove any HTML entities that might have leaked through
-            .replace(/&lt;/g, '<')
-            .replace(/&gt;/g, '>')
-            .replace(/&amp;/g, '&');
+    function normalizeWhitespace(text) {
+        return (text || '').replace(/\s+/g, ' ').trim();
     }
 
-    function processMessageContent(element) {
-        const clone = element.cloneNode(true);
+    function cleanMarkdown(text) {
+        return (text || '')
+            .replace(/\r\n/g, '\n')
+            .replace(/\\(?![\\*_`[\]])/g, '\\\\')
+            .replace(/\n{3,}/g, '\n\n')
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&amp;/g, '&')
+            .trim();
+    }
 
-        // Remove UI elements that shouldn't be in the export
-        clone.querySelectorAll('button, svg, [class*="copy"], [class*="edit"], [class*="regenerate"]').forEach(el => el.remove());
+    function getMessageText(element) {
+        return normalizeWhitespace(element?.innerText || element?.textContent || '');
+    }
 
-        // Replace <pre><code> blocks with proper markdown
+    function getBestContentRoot(messageElement) {
+        for (const selector of CONTENT_SELECTORS) {
+            const candidate = messageElement.querySelector(selector);
+            if (candidate && getMessageText(candidate)) {
+                return candidate;
+            }
+        }
+
+        return messageElement;
+    }
+
+    function processMessageContent(messageElement) {
+        const clone = getBestContentRoot(messageElement).cloneNode(true);
+
+        clone.querySelectorAll(UI_REMOVE_SELECTOR).forEach(el => el.remove());
+
         clone.querySelectorAll('pre').forEach(pre => {
-            const code = pre.innerText.trim();
-            const langMatch = pre.querySelector('code')?.className?.match(/language-([a-zA-Z0-9]+)/);
+            const code = (pre.innerText || pre.textContent || '').trim();
+            const langMatch = pre.querySelector('code')?.className?.match(/language-([a-zA-Z0-9_-]+)/);
             const lang = langMatch ? langMatch[1] : '';
             const codeBlock = document.createTextNode(`\n\n\`\`\`${lang}\n${code}\n\`\`\`\n`);
-            pre.parentNode.replaceChild(codeBlock, pre);
+            pre.parentNode?.replaceChild(codeBlock, pre);
         });
 
-        // Replace images and canvas with placeholders
-        clone.querySelectorAll('img, canvas').forEach(el => {
-            const placeholder = document.createTextNode('[Image or Canvas]');
-            el.parentNode.replaceChild(placeholder, el);
+        clone.querySelectorAll('img, canvas, video, audio').forEach(el => {
+            const alt = normalizeWhitespace(el.getAttribute('alt') || el.getAttribute('aria-label') || '');
+            const placeholder = alt ? `[Media: ${alt}]` : '[Media]';
+            el.parentNode?.replaceChild(document.createTextNode(placeholder), el);
         });
 
-        // Convert links (including reference chips) into Markdown format
         clone.querySelectorAll('a[href]').forEach(link => {
             if (link.closest('pre, code')) return;
 
             const href = (link.href || '').trim();
             const lowerHref = href.toLowerCase();
-            if (!href || lowerHref.startsWith('javascript:') || lowerHref.startsWith('data:') || lowerHref.startsWith('vbscript:') || href.startsWith('#')) return;
+            if (!href || lowerHref.startsWith('javascript:') || lowerHref.startsWith('data:') || lowerHref.startsWith('vbscript:') || href.startsWith('#')) {
+                return;
+            }
 
-            const text = link.textContent.replace(/\s+/g, ' ').trim() || href;
+            const text = normalizeWhitespace(link.textContent) || href;
             const escapedText = text
                 .replace(/\\/g, '\\\\')
                 .replace(/([\[\]])/g, '\\$1');
             const safeHref = href
                 .replace(/\\/g, '%5C')
                 .replace(/\)/g, '%29');
-            const markdown = `[${escapedText}](${safeHref})`;
-            link.parentNode.replaceChild(document.createTextNode(markdown), link);
+
+            link.parentNode?.replaceChild(
+                document.createTextNode(`[${escapedText}](${safeHref})`),
+                link
+            );
         });
 
-        // Convert remaining HTML to clean markdown text
-        return cleanMarkdown(clone.innerText.trim());
+        return cleanMarkdown((clone.innerText || clone.textContent || '').trim());
+    }
+
+    function getRawMessages() {
+        for (const selector of MESSAGE_SELECTORS) {
+            const matches = Array.from(document.querySelectorAll(selector));
+            if (matches.length > 0) {
+                console.log(`Using selector: ${selector}, found ${matches.length} messages`);
+                return matches;
+            }
+        }
+
+        const container = document.querySelector('[role="main"], main, [data-testid*="conversation"], [class*="conversation"]');
+        if (!container) {
+            return [];
+        }
+
+        const fallback = Array.from(container.querySelectorAll(':scope > article, :scope > div'));
+        console.log(`Fallback: found ${fallback.length} potential messages`);
+        return fallback;
+    }
+
+    function isValidMessageElement(messageElement) {
+        const text = getMessageText(messageElement);
+        if (!text) return false;
+        if (text.length > 200000) return false;
+        if (messageElement.querySelector('textarea, form [contenteditable="true"]')) return false;
+        if (messageElement.classList.contains('typing') || messageElement.classList.contains('loading')) return false;
+
+        if (messageElement.getAttribute('data-message-author-role')) {
+            return true;
+        }
+
+        return !!messageElement.querySelector(CONTENT_SELECTORS.join(', '));
+    }
+
+    function removeNestedMessages(messages) {
+        return messages.filter(message => !messages.some(other => other !== message && other.contains(message)));
     }
 
     function findMessages() {
-        // More specific selectors to avoid nested elements
-        const selectors = [
-            'div[data-message-author-role]', // Modern ChatGPT with clear author role
-            'article[data-testid*="conversation-turn"]', // Conversation turns
-            'div[data-testid="conversation-turn"]', // Specific conversation turn
-            '.group\\/conversation-turn', // Fix for issue #6: More specific selector for conversation turns
-            'div[class*="group"]:not([class*="group"] [class*="group"])', // Top-level groups only
-        ];
-
-        let messages = [];
-        for (const selector of selectors) {
-            messages = document.querySelectorAll(selector);
-            if (messages.length > 0) {
-                console.log(`Using selector: ${selector}, found ${messages.length} messages`);
-                break;
-            }
-        }
-
-        if (messages.length === 0) {
-            // Fallback: try to find conversation container and parse its structure
-            const conversationContainer = document.querySelector('[role="main"], main, .conversation, [class*="conversation"]');
-            if (conversationContainer) {
-                // Look for direct children that seem like message containers
-                messages = conversationContainer.querySelectorAll(':scope > div, :scope > article');
-                console.log(`Fallback: found ${messages.length} potential messages in conversation container`);
-            }
-        }
-
-        // Filter and validate messages
-        const validMessages = Array.from(messages).filter(msg => {
-            const text = msg.textContent.trim();
-            
-            // Must have substantial content
-            if (text.length < 30) return false;
-            if (text.length > 100000) return false;
-            
-            // Skip elements that are clearly UI components
-            if (msg.querySelector('input[type="text"], textarea')) return false;
-            if (msg.classList.contains('typing') || msg.classList.contains('loading')) return false;
-            
-            // Must contain meaningful content (not just buttons/UI)
-            const meaningfulText = text.replace(/\s+/g, ' ').trim();
-            if (meaningfulText.split(' ').length < 5) return false;
-            
-            return true;
-        });
-
-        // Remove nested messages and consolidate content
-        const consolidatedMessages = [];
-        const usedElements = new Set();
-
-        validMessages.forEach(msg => {
-            if (usedElements.has(msg)) return;
-            
-            // Check if this message is nested within another valid message
-            const isNested = validMessages.some(other => 
-                other !== msg && other.contains(msg) && !usedElements.has(other)
-            );
-            
-            if (!isNested) {
-                consolidatedMessages.push(msg);
-                usedElements.add(msg);
-            }
-        });
-
-        return consolidatedMessages;
+        return removeNestedMessages(getRawMessages().filter(isValidMessageElement));
     }
 
-    function identifySender(messageElement, index, allMessages) {
-        // Method 1: Check for data attributes (most reliable)
-        const authorRole = messageElement.getAttribute('data-message-author-role');
-        if (authorRole) {
-            return authorRole === 'user' ? 'You' : 'ChatGPT';
-        }
+    function identifySender(messageElement, index) {
+        const authorRole =
+            messageElement.getAttribute('data-message-author-role') ||
+            messageElement.querySelector('[data-message-author-role]')?.getAttribute('data-message-author-role');
 
-        // Method 2: Look for avatar images with better detection
-        const avatars = messageElement.querySelectorAll('img');
-        for (const avatar of avatars) {
-            const alt = avatar.alt?.toLowerCase() || '';
-            const src = avatar.src?.toLowerCase() || '';
-            const classes = avatar.className?.toLowerCase() || '';
-            
-            // User indicators
-            if (alt.includes('user') || src.includes('user') || classes.includes('user')) {
-                return 'You';
-            }
-            
-            // Assistant indicators
-            if (alt.includes('chatgpt') || alt.includes('assistant') || alt.includes('gpt') || 
-                src.includes('assistant') || src.includes('chatgpt') || classes.includes('assistant')) {
-                return 'ChatGPT';
-            }
-        }
+        if (authorRole === 'user') return 'You';
+        if (authorRole === 'assistant') return 'ChatGPT';
+        if (authorRole === 'system' || authorRole === 'tool') return 'System';
 
-        // Method 3: Content analysis with better patterns
-        const text = messageElement.textContent.toLowerCase();
-        const textStart = text.substring(0, 200); // Look at beginning of message
-        
-        // Strong ChatGPT indicators
-        if (textStart.match(/^(i understand|i can help|here's|i'll|let me|i'd be happy|certainly|of course)/)) {
-            return 'ChatGPT';
-        }
-        
-        // Strong user indicators  
-        if (textStart.match(/^(can you|please help|how do i|i need|i want|help me|could you)/)) {
-            return 'You';
-        }
+        const ariaLabel = normalizeWhitespace(
+            messageElement.getAttribute('aria-label') ||
+            messageElement.querySelector('[aria-label]')?.getAttribute('aria-label') ||
+            ''
+        ).toLowerCase();
 
-        // Method 4: Structural analysis - look at DOM structure
-        const hasCodeBlocks = messageElement.querySelectorAll('pre, code').length > 0;
-        const hasLongText = messageElement.textContent.length > 200;
-        const hasLists = messageElement.querySelectorAll('ul, ol, li').length > 0;
-        
-        // ChatGPT messages tend to be longer and more structured
-        if (hasCodeBlocks && hasLongText && hasLists) {
-            return 'ChatGPT';
-        }
+        if (ariaLabel.includes('you') || ariaLabel.includes('user')) return 'You';
+        if (ariaLabel.includes('assistant') || ariaLabel.includes('chatgpt')) return 'ChatGPT';
 
-        // Method 5: Position-based fallback with better logic
-        // Try to detect actual alternating pattern by looking at content characteristics
-        if (index > 0 && allMessages[index - 1]) {
-            const prevText = allMessages[index - 1].textContent;
-            const currentText = messageElement.textContent;
-            
-            // If previous was short and current is long, likely user -> assistant
-            if (prevText.length < 100 && currentText.length > 300) {
-                return 'ChatGPT';
-            }
-            
-            // If previous was long and current is short, likely assistant -> user  
-            if (prevText.length > 300 && currentText.length < 100) {
-                return 'You';
-            }
-        }
+        const text = getMessageText(messageElement).toLowerCase();
+        if (/^(you|user)[:.]?\s/.test(text)) return 'You';
+        if (/^(chatgpt|assistant|system)[:.]?\s/.test(text)) return 'ChatGPT';
 
-        // Final fallback
         return index % 2 === 0 ? 'You' : 'ChatGPT';
     }
 
     function extractConversationTitle() {
-        // Try to get actual conversation title
-        const titleSelectors = [
-            'h1:not([class*="hidden"])',
-            '[class*="conversation-title"]',
-            '[data-testid*="conversation-title"]',
-            'title'
-        ];
-
-        for (const selector of titleSelectors) {
+        for (const selector of TITLE_SELECTORS) {
             const element = document.querySelector(selector);
-            if (element && element.textContent.trim()) {
-                const title = element.textContent.trim();
-                // Avoid generic titles
-                if (!['chatgpt', 'new chat', 'untitled', 'chat'].includes(title.toLowerCase())) {
-                    return title;
-                }
+            const rawTitle = normalizeWhitespace(element?.textContent || '');
+            const title = rawTitle.replace(/\s*[-|]\s*ChatGPT\s*$/i, '').trim();
+
+            if (title && !['chatgpt', 'new chat', 'untitled', 'chat'].includes(title.toLowerCase())) {
+                return title;
             }
         }
 
         return 'Conversation with ChatGPT';
     }
 
-    function exportToMarkdown() {
+    function getScrollContainer() {
+        const candidates = [
+            document.scrollingElement,
+            ...Array.from(document.querySelectorAll('main, [role="main"], section, div')),
+        ].filter(Boolean);
+
+        candidates.sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight));
+
+        return candidates.find(element => element.scrollHeight - element.clientHeight > 300) || document.scrollingElement;
+    }
+
+    function scrollElementTo(element, top) {
+        if (!element) return;
+
+        if (element === document.body || element === document.documentElement || element === document.scrollingElement) {
+            window.scrollTo(0, top);
+            return;
+        }
+
+        element.scrollTop = top;
+    }
+
+    async function loadEntireConversation() {
+        const scrollContainer = getScrollContainer();
+        const originalTop = scrollContainer === document.scrollingElement ? window.scrollY : scrollContainer.scrollTop;
+        let previousSignature = '';
+        let stablePasses = 0;
+
+        for (let pass = 0; pass < 25 && stablePasses < 3; pass += 1) {
+            scrollElementTo(scrollContainer, 0);
+            await sleep(450);
+
+            const messages = findMessages();
+            const firstText = messages[0] ? getMessageText(messages[0]).slice(0, 120) : '';
+            const signature = `${messages.length}:${firstText}:${scrollContainer.scrollHeight}`;
+
+            if (signature === previousSignature) {
+                stablePasses += 1;
+            } else {
+                stablePasses = 0;
+                previousSignature = signature;
+            }
+        }
+
+        await sleep(250);
+        scrollElementTo(scrollContainer, originalTop);
+    }
+
+    async function exportToMarkdown() {
+        await loadEntireConversation();
+
         const messages = findMessages();
-        
         if (messages.length === 0) {
-            alert('No messages found. The page structure may have changed.');
+            alert('No messages found. ChatGPT likely changed its page structure again.');
             return;
         }
 
@@ -250,142 +282,112 @@
         const lines = [];
         const title = extractConversationTitle();
         const date = formatDate();
-        const url = window.location.href;
+        const pageUrl = window.location.href;
+        const seenMessages = new Set();
 
         lines.push(`# ${title}\n`);
         lines.push(`**Date:** ${date}`);
-        lines.push(`**Source:** [chat.openai.com](${url})\n`);
+        lines.push(`**Source:** [chatgpt.com](${pageUrl})\n`);
         lines.push(`---\n`);
 
-        // Process messages with better duplicate detection
-        const processedMessages = [];
-        const seenContent = new Set();
-
         messages.forEach((messageElement, index) => {
-            const sender = identifySender(messageElement, index, messages);
+            const sender = identifySender(messageElement, index);
             const content = processMessageContent(messageElement);
-            
-            // Skip if empty or too short
-            if (!content || content.trim().length < 30) {
-                console.log(`Skipping message ${index}: too short or empty`);
-                return;
-            }
+            if (!content) return;
 
-            // Create a content hash for duplicate detection
-            const contentHash = content.substring(0, 100).replace(/\s+/g, ' ').trim();
-            if (seenContent.has(contentHash)) {
-                console.log(`Skipping message ${index}: duplicate content`);
-                return;
-            }
-            seenContent.add(contentHash);
+            const fingerprint = `${sender}::${content}`;
+            if (seenMessages.has(fingerprint)) return;
+            seenMessages.add(fingerprint);
 
-            processedMessages.push({
-                sender,
-                content,
-                originalIndex: index
-            });
-        });
-
-        // Apply sender sequence correction
-        for (let i = 1; i < processedMessages.length; i++) {
-            const current = processedMessages[i];
-            const previous = processedMessages[i - 1];
-            
-            // If we have two consecutive messages from the same sender, try to fix it
-            if (current.sender === previous.sender) {
-                // Use content analysis to determine which should be flipped
-                const currentLength = current.content.length;
-                const previousLength = previous.content.length;
-                
-                // If current message is much longer, it's likely ChatGPT
-                if (currentLength > previousLength * 2 && currentLength > 500) {
-                    current.sender = 'ChatGPT';
-                } else if (previousLength > currentLength * 2 && previousLength > 500) {
-                    previous.sender = 'ChatGPT';
-                    current.sender = 'You';
-                } else {
-                    // Default alternating fix
-                    current.sender = current.sender === 'You' ? 'ChatGPT' : 'You';
-                }
-                
-                console.log(`Fixed consecutive ${previous.sender} messages at positions ${i-1} and ${i}`);
-            }
-        }
-
-        // Generate final output
-        processedMessages.forEach(({ sender, content }) => {
             lines.push(`### **${sender}**\n`);
             lines.push(content);
             lines.push('\n---\n');
         });
 
-        // Create and download file
-        const markdownContent = lines.join('\n');
+        const markdownContent = `${lines.join('\n').trim()}\n`;
         const blob = new Blob([markdownContent], { type: 'text/markdown' });
-        const url2 = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url2;
-        // Use document title for better file naming (Issue #12)
-        const safeTitle = document.title.replace(/[<>:"/\\|?*]/g, '').replace(/\s+/g, ' ').trim();
-        a.download = safeTitle ? `${safeTitle} (${date}).md` : `ChatGPT_Conversation_${date}.md`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url2);
+        const downloadUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        const safeTitle = title.replace(/[<>:"/\\|?*]/g, '').replace(/\s+/g, ' ').trim();
 
-        console.log(`Export completed: ${processedMessages.length} messages exported`);
+        link.href = downloadUrl;
+        link.download = safeTitle ? `${safeTitle} (${date}).md` : `ChatGPT_Conversation_${date}.md`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(downloadUrl);
+
+        console.log(`Export completed: ${seenMessages.size} messages exported`);
     }
 
-    // Add export button to the page
+    function setButtonBusy(button, busy) {
+        button.disabled = busy;
+        button.textContent = busy ? 'Exporting...' : 'Export as Markdown';
+        button.style.opacity = busy ? '0.7' : '1';
+        button.style.cursor = busy ? 'wait' : 'pointer';
+    }
+
     function addExportButton() {
-        // Check if button already exists
-        if (document.querySelector('#chatgpt-export-markdown-btn')) return;
+        if (document.querySelector('#chatgpt-export-markdown-btn') || !document.body) return;
 
         const button = document.createElement('button');
         button.id = 'chatgpt-export-markdown-btn';
+        button.type = 'button';
         button.textContent = 'Export as Markdown';
-        button.style.cssText = `
-            position: fixed;
-            bottom: 20px;
-            right: 20px;
-            padding: 10px 20px;
-            background-color: #10a37f;
-            color: white;
-            border: none;
-            border-radius: 5px;
-            cursor: pointer;
-            z-index: 10000;
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            font-size: 14px;
-            font-weight: 500;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.2);
-        `;
-        
-        button.addEventListener('click', exportToMarkdown);
+        button.style.cssText = [
+            'position: fixed',
+            'right: 20px',
+            'bottom: 20px',
+            'padding: 10px 18px',
+            'background: #10a37f',
+            'color: #fff',
+            'border: none',
+            'border-radius: 999px',
+            'font: 600 14px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+            'cursor: pointer',
+            'z-index: 2147483647',
+            'box-shadow: 0 8px 24px rgba(0,0,0,0.22)',
+        ].join(';');
+
         button.addEventListener('mouseenter', () => {
-            button.style.backgroundColor = '#0d8f6e';
+            if (!button.disabled) button.style.background = '#0d8f6e';
         });
+
         button.addEventListener('mouseleave', () => {
-            button.style.backgroundColor = '#10a37f';
+            button.style.background = '#10a37f';
         });
-        
+
+        button.addEventListener('click', async () => {
+            try {
+                setButtonBusy(button, true);
+                await exportToMarkdown();
+            } catch (error) {
+                console.error('Markdown export failed:', error);
+                alert(`Export failed: ${error.message}`);
+            } finally {
+                setButtonBusy(button, false);
+            }
+        });
+
         document.body.appendChild(button);
     }
 
-    // Wait for page to load
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', addExportButton);
-    } else {
-        // Add button after a short delay to ensure page is fully loaded
-        setTimeout(addExportButton, 1000);
+    function bootstrap() {
+        addExportButton();
+
+        const observer = new MutationObserver(() => {
+            if (!document.querySelector('#chatgpt-export-markdown-btn')) {
+                addExportButton();
+            }
+        });
+
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+        setInterval(addExportButton, 2000);
     }
 
-    // Re-add button if navigation changes (for SPAs)
-    const observer = new MutationObserver(() => {
-        if (!document.querySelector('#chatgpt-export-markdown-btn')) {
-            addExportButton();
-        }
-    });
-    
-    observer.observe(document.body, { childList: true, subtree: true });
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bootstrap, { once: true });
+    } else {
+        bootstrap();
+    }
 })();
