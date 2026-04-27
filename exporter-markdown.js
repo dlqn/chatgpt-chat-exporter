@@ -33,6 +33,10 @@
         '[class*="regenerate"]',
         '[data-testid*="composer"]',
         '[data-testid*="model-switcher"]',
+        '[aria-label="Response actions"]',
+        '[aria-label="Your message actions"]',
+        '[role="group"][aria-label*="actions"]',
+        '.sr-only',
     ].join(', ');
 
     const BLOCK_TAGS = new Set([
@@ -47,6 +51,16 @@
 
     function formatDate(date = new Date()) {
         return date.toISOString().split('T')[0];
+    }
+
+    function toKebabCaseFilename(text) {
+        return (text || '')
+            .normalize('NFKD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+            .replace(/-{2,}/g, '-');
     }
 
     function normalizeWhitespace(text) {
@@ -66,6 +80,10 @@
 
     function getMessageText(element) {
         return normalizeWhitespace(element?.innerText || element?.textContent || '');
+    }
+
+    function isSkippableElement(element) {
+        return !!element?.matches?.(UI_REMOVE_SELECTOR);
     }
 
     function escapeMarkdownText(text) {
@@ -105,17 +123,75 @@
             preElement.querySelector('code')?.getAttribute('data-language'),
             preElement.querySelector('code')?.getAttribute('data-lang'),
             preElement.querySelector('code')?.className,
-            preElement.className,
         ].filter(Boolean);
 
         for (const candidate of candidates) {
-            const match = candidate.match(/language-([a-zA-Z0-9_+-]+)/) || candidate.match(/\b([a-zA-Z0-9_+-]+)\b/);
+            const match = candidate.match(/language-([a-zA-Z0-9_+-]+)/);
             if (match) {
                 return match[1];
             }
         }
 
+        const headerLabel = normalizeWhitespace(
+            preElement.querySelector('.sticky .text-sm.font-medium, .sticky [class*="font-medium"]')?.textContent || ''
+        );
+        if (/^[A-Za-z0-9_+-]{1,20}$/.test(headerLabel)) {
+            return headerLabel.toLowerCase();
+        }
+
         return '';
+    }
+
+    function extractPreformattedText(preElement) {
+        const codeMirrorLines = Array.from(preElement.querySelectorAll('.cm-line'));
+        if (codeMirrorLines.length > 0) {
+            const text = codeMirrorLines.map(line => line.textContent || '').join('\n');
+            if (text.trim()) {
+                return text.replace(/\u00a0/g, ' ').replace(/\n+$/, '');
+            }
+        }
+
+        const cmContent = preElement.querySelector('.cm-content');
+        if (cmContent) {
+            const innerText = cmContent.innerText || '';
+            if (innerText.trim()) {
+                return innerText.replace(/\u00a0/g, ' ').replace(/\n+$/, '');
+            }
+
+            const text = Array.from(cmContent.childNodes).map(node => {
+                if (node.nodeType === Node.TEXT_NODE) {
+                    return node.textContent || '';
+                }
+
+                if (node.nodeType !== Node.ELEMENT_NODE) {
+                    return '';
+                }
+
+                if (node.tagName.toLowerCase() === 'br') {
+                    return '\n';
+                }
+
+                return node.textContent || '';
+            }).join('');
+
+            if (text.trim()) {
+                return text.replace(/\u00a0/g, ' ').replace(/\n+$/, '');
+            }
+        }
+
+        const codeMirrorViewer = preElement.querySelector('#code-block-viewer, .cm-editor');
+        if (codeMirrorViewer?.innerText?.trim()) {
+            return codeMirrorViewer.innerText.replace(/\u00a0/g, ' ').replace(/\n+$/, '');
+        }
+
+        const codeElement = preElement.querySelector('code');
+        if (codeElement?.textContent?.trim()) {
+            return codeElement.textContent.replace(/\u00a0/g, ' ').replace(/\n+$/, '');
+        }
+
+        const clone = preElement.cloneNode(true);
+        clone.querySelectorAll(UI_REMOVE_SELECTOR).forEach(element => element.remove());
+        return (clone.textContent || '').replace(/\u00a0/g, ' ').replace(/\n+$/, '');
     }
 
     function getBestContentRoot(messageElement) {
@@ -173,6 +249,10 @@
         }
 
         if (node.nodeType !== Node.ELEMENT_NODE) {
+            return '';
+        }
+
+        if (isSkippableElement(node)) {
             return '';
         }
 
@@ -313,10 +393,14 @@
             return '';
         }
 
+        if (isSkippableElement(node)) {
+            return '';
+        }
+
         const tag = node.tagName.toLowerCase();
 
         if (tag === 'pre') {
-            const code = (node.textContent || '').replace(/\u00a0/g, ' ').replace(/\n+$/, '');
+            const code = extractPreformattedText(node);
             const language = extractCodeLanguage(node);
             return `\`\`\`${language}\n${code}\n\`\`\``;
         }
@@ -368,6 +452,10 @@
         };
 
         node.childNodes.forEach(child => {
+            if (child.nodeType === Node.ELEMENT_NODE && isSkippableElement(child)) {
+                return;
+            }
+
             if (child.nodeType === Node.TEXT_NODE || !isBlockElement(child)) {
                 inlineBuffer += serializeInlineNode(child);
                 return;
@@ -386,10 +474,8 @@
     }
 
     function processMessageContent(messageElement) {
-        const clone = getBestContentRoot(messageElement).cloneNode(true);
-        clone.querySelectorAll(UI_REMOVE_SELECTOR).forEach(element => element.remove());
-
-        return cleanMarkdown(serializeBlockChildren(clone));
+        const contentRoot = getBestContentRoot(messageElement);
+        return cleanMarkdown(serializeBlockChildren(contentRoot));
     }
 
     function getRawMessages() {
@@ -577,10 +663,10 @@
         const blob = new Blob([markdownContent], { type: 'text/markdown' });
         const downloadUrl = URL.createObjectURL(blob);
         const link = document.createElement('a');
-        const safeTitle = title.replace(/[<>:"/\\|?*]/g, '').replace(/\s+/g, ' ').trim();
+        const safeTitle = toKebabCaseFilename(title);
 
         link.href = downloadUrl;
-        link.download = safeTitle ? `${safeTitle} (${date}).md` : `ChatGPT_Conversation_${date}.md`;
+        link.download = safeTitle ? `${safeTitle} (${date}).md` : `chatgpt-conversation-${date}.md`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
