@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ChatGPT Chat Exporter - Markdown
 // @namespace    https://github.com/rashidazarang/chatgpt-chat-exporter
-// @version      0.6.0
+// @version      0.7.0
 // @description  Export ChatGPT conversations to Markdown format
 // @author       rashidazarang
 // @match        https://chat.openai.com/*
@@ -17,8 +17,10 @@
     'use strict';
 
     const MESSAGE_SELECTORS = [
-        '[data-message-author-role]',
+        'section[data-testid^="conversation-turn-"]',
+        'section[data-turn-id]',
         '[data-testid^="conversation-turn-"]',
+        '[data-message-author-role]',
         'article[data-testid*="conversation-turn"]',
         'div[data-testid="conversation-turn"]',
         '.group\\/conversation-turn',
@@ -35,14 +37,6 @@
         '.whitespace-pre-wrap',
     ];
 
-    const TITLE_SELECTORS = [
-        'main h1',
-        'header h1',
-        '[data-testid*="conversation-title"]',
-        '[class*="conversation-title"]',
-        'title',
-    ];
-
     const UI_REMOVE_SELECTOR = [
         'button',
         'svg',
@@ -55,7 +49,14 @@
         '[class*="edit"]',
         '[class*="regenerate"]',
         '[data-testid*="composer"]',
+        '[data-testid*="model-switcher"]',
     ].join(', ');
+
+    const BLOCK_TAGS = new Set([
+        'article', 'aside', 'blockquote', 'div', 'dl', 'fieldset', 'figcaption', 'figure',
+        'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li',
+        'main', 'ol', 'p', 'pre', 'section', 'table', 'tbody', 'thead', 'tr', 'td', 'th', 'ul',
+    ]);
 
     function sleep(ms) {
         return new Promise(resolve => setTimeout(resolve, ms));
@@ -72,7 +73,7 @@
     function cleanMarkdown(text) {
         return (text || '')
             .replace(/\r\n/g, '\n')
-            .replace(/\\(?![\\*_`[\]])/g, '\\\\')
+            .replace(/[ \t]+\n/g, '\n')
             .replace(/\n{3,}/g, '\n\n')
             .replace(/&lt;/g, '<')
             .replace(/&gt;/g, '>')
@@ -84,10 +85,65 @@
         return normalizeWhitespace(element?.innerText || element?.textContent || '');
     }
 
+    function escapeMarkdownText(text) {
+        return (text || '')
+            .replace(/\\/g, '\\\\')
+            .replace(/([*_#[\]])/g, '\\$1');
+    }
+
+    function escapeInlineCode(text) {
+        const value = (text || '').replace(/\n+/g, ' ').trim();
+        if (!value) return '';
+        const tickCount = Math.max(...Array.from(value.matchAll(/`+/g), match => match[0].length), 0) + 1;
+        const fence = '`'.repeat(tickCount);
+        return `${fence}${value}${fence}`;
+    }
+
+    function safeHref(href) {
+        const value = (href || '').trim();
+        const lowerValue = value.toLowerCase();
+        if (!value || lowerValue.startsWith('javascript:') || lowerValue.startsWith('data:') || lowerValue.startsWith('vbscript:') || value.startsWith('#')) {
+            return '';
+        }
+
+        return value
+            .replace(/\\/g, '%5C')
+            .replace(/\)/g, '%29');
+    }
+
+    function collapseInlineWhitespace(text) {
+        return (text || '').replace(/\s+/g, ' ');
+    }
+
+    function extractCodeLanguage(preElement) {
+        const candidates = [
+            preElement.getAttribute('data-language'),
+            preElement.getAttribute('data-lang'),
+            preElement.querySelector('code')?.getAttribute('data-language'),
+            preElement.querySelector('code')?.getAttribute('data-lang'),
+            preElement.querySelector('code')?.className,
+            preElement.className,
+        ].filter(Boolean);
+
+        for (const candidate of candidates) {
+            const match = candidate.match(/language-([a-zA-Z0-9_+-]+)/) || candidate.match(/\b([a-zA-Z0-9_+-]+)\b/);
+            if (match) {
+                return match[1];
+            }
+        }
+
+        return '';
+    }
+
     function getBestContentRoot(messageElement) {
         for (const selector of CONTENT_SELECTORS) {
-            const candidate = messageElement.querySelector(selector);
-            if (candidate && getMessageText(candidate)) {
+            const candidates = Array.from(messageElement.querySelectorAll(selector));
+            const candidate = candidates.find(element => {
+                const parentMatch = element.closest('section[data-testid^="conversation-turn-"], section[data-turn-id], [data-message-author-role], [data-testid^="conversation-turn-"], article[data-testid*="conversation-turn"], div[data-testid="conversation-turn"]');
+                return (!parentMatch || parentMatch === messageElement) && getMessageText(element);
+            });
+
+            if (candidate) {
                 return candidate;
             }
         }
@@ -95,49 +151,262 @@
         return messageElement;
     }
 
-    function processMessageContent(messageElement) {
-        const clone = getBestContentRoot(messageElement).cloneNode(true);
+    function isBlockElement(node) {
+        return !!node?.tagName && BLOCK_TAGS.has(node.tagName.toLowerCase());
+    }
 
-        clone.querySelectorAll(UI_REMOVE_SELECTOR).forEach(el => el.remove());
+    function normalizeBlock(block) {
+        return cleanMarkdown(block)
+            .split('\n')
+            .map(line => line.trimEnd())
+            .join('\n')
+            .trim();
+    }
 
-        clone.querySelectorAll('pre').forEach(pre => {
-            const code = (pre.innerText || pre.textContent || '').trim();
-            const langMatch = pre.querySelector('code')?.className?.match(/language-([a-zA-Z0-9_-]+)/);
-            const lang = langMatch ? langMatch[1] : '';
-            const codeBlock = document.createTextNode(`\n\n\`\`\`${lang}\n${code}\n\`\`\`\n`);
-            pre.parentNode?.replaceChild(codeBlock, pre);
+    function serializeTextNode(node, preserveWhitespace = false) {
+        if (preserveWhitespace) {
+            return node.textContent || '';
+        }
+
+        return collapseInlineWhitespace(node.textContent || '');
+    }
+
+    function serializeInlineChildren(node) {
+        let output = '';
+
+        node.childNodes.forEach(child => {
+            output += serializeInlineNode(child);
         });
 
-        clone.querySelectorAll('img, canvas, video, audio').forEach(el => {
-            const alt = normalizeWhitespace(el.getAttribute('alt') || el.getAttribute('aria-label') || '');
-            const placeholder = alt ? `[Media: ${alt}]` : '[Media]';
-            el.parentNode?.replaceChild(document.createTextNode(placeholder), el);
-        });
+        return output
+            .replace(/[ \t]+\n/g, '\n')
+            .replace(/\n[ \t]+/g, '\n')
+            .replace(/[ \t]{2,}/g, ' ');
+    }
 
-        clone.querySelectorAll('a[href]').forEach(link => {
-            if (link.closest('pre, code')) return;
+    function serializeInlineNode(node) {
+        if (node.nodeType === Node.TEXT_NODE) {
+            return serializeTextNode(node);
+        }
 
-            const href = (link.href || '').trim();
-            const lowerHref = href.toLowerCase();
-            if (!href || lowerHref.startsWith('javascript:') || lowerHref.startsWith('data:') || lowerHref.startsWith('vbscript:') || href.startsWith('#')) {
+        if (node.nodeType !== Node.ELEMENT_NODE) {
+            return '';
+        }
+
+        const tag = node.tagName.toLowerCase();
+
+        if (tag === 'br') return '\n';
+        if (tag === 'code' && !node.closest('pre')) return escapeInlineCode(node.textContent);
+        if (tag === 'a') {
+            const href = safeHref(node.href || node.getAttribute('href'));
+            const text = normalizeWhitespace(serializeInlineChildren(node)) || normalizeWhitespace(node.textContent) || href;
+            return href ? `[${escapeMarkdownText(text)}](${href})` : escapeMarkdownText(text);
+        }
+        if (tag === 'strong' || tag === 'b') {
+            const text = normalizeWhitespace(serializeInlineChildren(node));
+            return text ? `**${text}**` : '';
+        }
+        if (tag === 'em' || tag === 'i') {
+            const text = normalizeWhitespace(serializeInlineChildren(node));
+            return text ? `*${text}*` : '';
+        }
+        if (tag === 'img' || tag === 'canvas' || tag === 'video' || tag === 'audio') {
+            const alt = normalizeWhitespace(node.getAttribute('alt') || node.getAttribute('aria-label') || '');
+            return alt ? `[Media: ${alt}]` : '[Media]';
+        }
+
+        if (isBlockElement(node)) {
+            return `\n${serializeBlockNode(node)}\n`;
+        }
+
+        return serializeInlineChildren(node);
+    }
+
+    function serializeListItem(liElement, index, ordered, depth) {
+        const prefix = ordered ? `${index + 1}. ` : '- ';
+        const childBlocks = [];
+        let inlineBuffer = '';
+
+        liElement.childNodes.forEach(child => {
+            if (child.nodeType === Node.TEXT_NODE || !isBlockElement(child)) {
+                inlineBuffer += serializeInlineNode(child);
                 return;
             }
 
-            const text = normalizeWhitespace(link.textContent) || href;
-            const escapedText = text
-                .replace(/\\/g, '\\\\')
-                .replace(/([\[\]])/g, '\\$1');
-            const safeHref = href
-                .replace(/\\/g, '%5C')
-                .replace(/\)/g, '%29');
+            if (normalizeWhitespace(inlineBuffer)) {
+                childBlocks.push(normalizeWhitespace(inlineBuffer));
+                inlineBuffer = '';
+            }
 
-            link.parentNode?.replaceChild(
-                document.createTextNode(`[${escapedText}](${safeHref})`),
-                link
-            );
+            if (child.tagName.toLowerCase() === 'ul' || child.tagName.toLowerCase() === 'ol') {
+                childBlocks.push(serializeList(child, depth + 1));
+            } else {
+                childBlocks.push(serializeBlockNode(child));
+            }
         });
 
-        return cleanMarkdown((clone.innerText || clone.textContent || '').trim());
+        if (normalizeWhitespace(inlineBuffer)) {
+            childBlocks.unshift(normalizeWhitespace(inlineBuffer));
+        }
+
+        if (childBlocks.length === 0) {
+            return `${'  '.repeat(depth)}${prefix}`.trimEnd();
+        }
+
+        const [first, ...rest] = childBlocks;
+        const lines = [`${'  '.repeat(depth)}${prefix}${first}`];
+
+        rest.forEach(block => {
+            const indented = block
+                .split('\n')
+                .map(line => `${'  '.repeat(depth + 1)}${line}`)
+                .join('\n');
+            lines.push(indented);
+        });
+
+        return lines.join('\n');
+    }
+
+    function serializeList(listElement, depth = 0) {
+        const ordered = listElement.tagName.toLowerCase() === 'ol';
+        const items = Array.from(listElement.children)
+            .filter(child => child.tagName?.toLowerCase() === 'li')
+            .map((li, index) => serializeListItem(li, index, ordered, depth));
+
+        return items.join('\n');
+    }
+
+    function serializeTable(tableElement) {
+        const rows = Array.from(tableElement.querySelectorAll('tr'))
+            .map(row => Array.from(row.children)
+                .filter(cell => ['th', 'td'].includes(cell.tagName.toLowerCase()))
+                .map(cell => normalizeWhitespace(serializeInlineChildren(cell)) || ' ')
+            )
+            .filter(row => row.length > 0);
+
+        if (rows.length === 0) {
+            return '';
+        }
+
+        const columnCount = Math.max(...rows.map(row => row.length));
+        const normalizedRows = rows.map(row => {
+            const nextRow = row.slice();
+            while (nextRow.length < columnCount) {
+                nextRow.push(' ');
+            }
+            return nextRow;
+        });
+
+        const header = normalizedRows[0];
+        const divider = header.map(() => '---');
+        const body = normalizedRows.slice(1);
+
+        const lines = [
+            `| ${header.join(' | ')} |`,
+            `| ${divider.join(' | ')} |`,
+        ];
+
+        body.forEach(row => {
+            lines.push(`| ${row.join(' | ')} |`);
+        });
+
+        return lines.join('\n');
+    }
+
+    function serializeBlockquote(element) {
+        const content = serializeBlockChildren(element);
+        return content
+            .split('\n')
+            .map(line => line ? `> ${line}` : '>')
+            .join('\n');
+    }
+
+    function serializeBlockNode(node) {
+        if (node.nodeType === Node.TEXT_NODE) {
+            return normalizeWhitespace(node.textContent);
+        }
+
+        if (node.nodeType !== Node.ELEMENT_NODE) {
+            return '';
+        }
+
+        const tag = node.tagName.toLowerCase();
+
+        if (tag === 'pre') {
+            const code = (node.textContent || '').replace(/\u00a0/g, ' ').replace(/\n+$/, '');
+            const language = extractCodeLanguage(node);
+            return `\`\`\`${language}\n${code}\n\`\`\``;
+        }
+
+        if (tag === 'ul' || tag === 'ol') {
+            return serializeList(node);
+        }
+
+        if (tag === 'table') {
+            return serializeTable(node);
+        }
+
+        if (tag === 'blockquote') {
+            return serializeBlockquote(node);
+        }
+
+        if (tag === 'hr') {
+            return '---';
+        }
+
+        if (/^h[1-6]$/.test(tag)) {
+            const level = Number(tag[1]);
+            const text = normalizeWhitespace(serializeInlineChildren(node));
+            return text ? `${'#'.repeat(level)} ${text}` : '';
+        }
+
+        if (tag === 'p' || tag === 'figcaption') {
+            return normalizeBlock(serializeInlineChildren(node));
+        }
+
+        const blocks = serializeBlockChildren(node);
+        if (blocks) {
+            return blocks;
+        }
+
+        return normalizeBlock(serializeInlineChildren(node));
+    }
+
+    function serializeBlockChildren(node) {
+        const blocks = [];
+        let inlineBuffer = '';
+
+        const flushInlineBuffer = () => {
+            const normalized = normalizeBlock(inlineBuffer);
+            if (normalized) {
+                blocks.push(normalized);
+            }
+            inlineBuffer = '';
+        };
+
+        node.childNodes.forEach(child => {
+            if (child.nodeType === Node.TEXT_NODE || !isBlockElement(child)) {
+                inlineBuffer += serializeInlineNode(child);
+                return;
+            }
+
+            flushInlineBuffer();
+            const block = serializeBlockNode(child);
+            if (block) {
+                blocks.push(block);
+            }
+        });
+
+        flushInlineBuffer();
+
+        return blocks.join('\n\n').trim();
+    }
+
+    function processMessageContent(messageElement) {
+        const clone = getBestContentRoot(messageElement).cloneNode(true);
+        clone.querySelectorAll(UI_REMOVE_SELECTOR).forEach(element => element.remove());
+
+        return cleanMarkdown(serializeBlockChildren(clone));
     }
 
     function getRawMessages() {
@@ -166,11 +435,15 @@
         if (messageElement.querySelector('textarea, form [contenteditable="true"]')) return false;
         if (messageElement.classList.contains('typing') || messageElement.classList.contains('loading')) return false;
 
+        if (messageElement.matches('section[data-testid^="conversation-turn-"], section[data-turn-id]')) {
+            return true;
+        }
+
         if (messageElement.getAttribute('data-message-author-role')) {
             return true;
         }
 
-        return !!messageElement.querySelector(CONTENT_SELECTORS.join(', '));
+        return !!getBestContentRoot(messageElement);
     }
 
     function removeNestedMessages(messages) {
@@ -182,6 +455,10 @@
     }
 
     function identifySender(messageElement, index) {
+        const turnRole = messageElement.getAttribute('data-turn');
+        if (turnRole === 'user') return 'You';
+        if (turnRole === 'assistant') return 'ChatGPT';
+
         const authorRole =
             messageElement.getAttribute('data-message-author-role') ||
             messageElement.querySelector('[data-message-author-role]')?.getAttribute('data-message-author-role');
@@ -207,11 +484,20 @@
     }
 
     function extractConversationTitle() {
-        for (const selector of TITLE_SELECTORS) {
-            const element = document.querySelector(selector);
-            const rawTitle = normalizeWhitespace(element?.textContent || '');
-            const title = rawTitle.replace(/\s*[-|]\s*ChatGPT\s*$/i, '').trim();
+        const documentTitle = normalizeWhitespace(document.title).replace(/\s*[-|]\s*ChatGPT.*$/i, '').trim();
+        if (documentTitle && !['chatgpt', 'new chat', 'untitled', 'chat'].includes(documentTitle.toLowerCase())) {
+            return documentTitle;
+        }
 
+        const selectors = [
+            '[data-testid*="conversation-title"]',
+            'header h1',
+            '[class*="conversation-title"]',
+        ];
+
+        for (const selector of selectors) {
+            const element = document.querySelector(selector);
+            const title = normalizeWhitespace(element?.textContent || '');
             if (title && !['chatgpt', 'new chat', 'untitled', 'chat'].includes(title.toLowerCase())) {
                 return title;
             }
