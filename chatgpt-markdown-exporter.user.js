@@ -683,7 +683,7 @@
         const safeTitle = toKebabCaseFilename(title);
 
         link.href = downloadUrl;
-        link.download = safeTitle ? `${safeTitle} (${date}).md` : `chatgpt-conversation-${date}.md`;
+        link.download = safeTitle ? `${safeTitle}-${date}.md` : `chatgpt-conversation-${date}.md`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
