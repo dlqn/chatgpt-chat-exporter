@@ -19,9 +19,9 @@ Thank you for your interest in contributing to this project! Here's how you can 
 
 ## Suggested Contributions
 
-- Additional export formats (HTML, TXT, EPUB)
-- UI improvements
-- Bug fixes
+- ChatGPT DOM compatibility fixes
+- Markdown export quality improvements
+- Userscript reliability improvements
 - Documentation improvements
 
 ## Code of Conduct
