@@ -1,110 +1,122 @@
-# ChatGPT Chat Exporter 
-*Version: v0.5.0*
+# ChatGPT Chat Exporter
 
-Export your full **ChatGPT** conversations as clean, readable **Markdown** or **PDF** files — including all messages, sender labels, and code blocks.
+> This repository started from the original work at [rashidazarang/chatgpt-chat-exporter](https://github.com/rashidazarang/chatgpt-chat-exporter). This version is now maintained independently and has diverged in scope and behavior.
 
-> **🎯 Major Update:** Added **Google Gemini** support! Now exports conversations from both ChatGPT and Gemini with the same high-quality accuracy.
+Lightweight browser-side tooling for exporting ChatGPT conversations to Markdown.
 
-![ChatGPT Chat Exporter in action](demo/demo.gif)
+The main use case is practical archival:
+- save useful ChatGPT conversations into a local git repo
+- keep them readable as normal Markdown files
+- make them accessible to humans and agents working in the same project
 
----
+This project is intentionally simple. It runs directly in the browser, has no build step, and prioritizes useful output over polished productization.
 
-## ✅ Features
+## Current Scope
 
-- 🆕 **NEW:** **Google Gemini** conversation export support
-- 📝 Captures **all messages** with proper sender attribution
-- 🔧 Preserves **code blocks**, formatting, and structure
-- 📄 Supports export as **Markdown** or **Printable PDF**
-- 🚀 Works directly from browser — no install required
-- 🛡️ Future-proof against interface changes
-  
----
+The active exporter paths are:
+- `exporter-markdown.js`
+- `chatgpt-markdown-exporter.user.js`
 
-## 📦 How to Use
+These two files are intended to stay behaviorally aligned:
+- `exporter-markdown.js` is the console / paste-and-run version
+- `chatgpt-markdown-exporter.user.js` is the installed userscript version
 
-### ChatGPT Conversations
+Current focus:
+- ChatGPT conversations
+- Markdown export
+- clean filenames for repo storage
+- preserving useful structure such as code blocks, lists, tables, blockquotes, and links
 
-#### Method 1: Console Method
-1. Open a conversation in ChatGPT
-2. Open DevTools → Console (F12)
-3. Choose your export format:
-   - **Markdown (.md):** Paste contents of **[exporter-markdown.js](https://github.com/rashidazarang/chatgpt-chat-exporter/raw/master/exporter-markdown.js)**
-   - **PDF (via HTML):** Paste contents of **[exporter-pdf.js](https://github.com/rashidazarang/chatgpt-chat-exporter/raw/master/exporter-pdf.js)**
-   - **HTML (.html):** Paste contents of **[exporter-html.js](https://github.com/rashidazarang/chatgpt-chat-exporter/raw/master/exporter-html.js)**
-4. Hit Enter — file will download with conversation title in filename
+## What It Does
 
----
+- exports a ChatGPT conversation as Markdown
+- uses the conversation title when available
+- saves files with kebab-case names like `data-encryption-strategy-2026-04-28.md`
+- preserves sender turns
+- preserves code blocks, lists, tables, blockquotes, links, and headings
+- includes the source URL and export date in the output
 
-#### Method 2: Install as Userscript
+## Installation And Use
 
-This is the safest and most convenient method:
+### Option 1: Userscript
 
-1. Install a userscript manager extension in your browser:
-   - [Tampermonkey](https://www.tampermonkey.net/) (Chrome, Firefox, Safari, etc.)
-   - [Violentmonkey](https://violentmonkey.github.io/) (Chrome, Firefox)
-   - [Greasemonkey](https://addons.mozilla.org/en-US/firefox/addon/greasemonkey/) (Firefox)
-  
+Recommended for regular use.
 
-2. Install the userscript from this repository:
+1. Install a userscript manager:
+   - [Violentmonkey](https://violentmonkey.github.io/)
+   - [Tampermonkey](https://www.tampermonkey.net/)
+   - Greasemonkey can work, but Firefox users often have a smoother experience with Violentmonkey
+2. Open [chatgpt-markdown-exporter.user.js](./chatgpt-markdown-exporter.user.js).
+3. Create a new userscript in your manager and paste in the file contents.
+4. Open a ChatGPT conversation at `https://chatgpt.com/c/...`.
+5. Click the floating `Export as Markdown` button.
 
-      **Directly from GitHub:**
-   - [Install Markdown Exporter](https://github.com/rashidazarang/chatgpt-chat-exporter/raw/master/chatgpt-markdown-exporter.user.js)
-   - [Install PDF Exporter](https://github.com/rashidazarang/chatgpt-chat-exporter/raw/master/chatgpt-pdf-exporter.user.js)
+### Option 2: DevTools Console
 
-   Note: the GreasyFork copies have drifted and may not match current `chatgpt.com` conversation URLs.
+Useful for one-off exports or debugging.
 
-3. Open a `https://chatgpt.com/c/...` conversation and click the floating "Export as Markdown" or "Export as PDF" button near the bottom-right corner.
+1. Open a ChatGPT conversation.
+2. Open browser DevTools.
+3. Go to the Console tab.
+4. Paste in the contents of [exporter-markdown.js](./exporter-markdown.js).
+5. Run it and inspect the downloaded file.
 
-### Google Gemini Conversations
+## Output
 
-#### Console Method
-1. Open your conversation at [gemini.google.com](https://gemini.google.com)
-2. Open DevTools → Console (F12)
-3. Paste contents of **[gemini-exporter-markdown.js](https://github.com/rashidazarang/chatgpt-chat-exporter/raw/master/gemini-exporter-markdown.js)**
-4. Hit Enter — `.md` file downloads automatically
+The exporter writes a Markdown file with:
+- conversation title
+- export date
+- source URL
+- user / assistant turns
+- serialized message content
 
----
+Filename format:
+- titled conversations: `{conversation-title}-{YYYY-MM-DD}.md`
+- fallback: `chatgpt-conversation-{YYYY-MM-DD}.md`
 
-## 🖼️ Demo
+## Limitations
 
-| Markdown Output | PDF View |
-|-----------------|----------|
-| ![](demo/preview-md.png) | ![](demo/preview-pdf.png) |
+This is a DOM-based exporter for a fast-changing web app. It is useful, but not guaranteed stable.
 
----
+Known realities:
+- ChatGPT’s page structure changes regularly
+- selectors that work today may break later
+- some formatting may not match ChatGPT’s visual rendering exactly
+- this is designed for practical repo storage, not pixel-perfect archival
 
-## 🔧 What's New in v0.5.0
+If ChatGPT changes and export quality drops, inspect:
+- turn detection
+- title extraction
+- code block extraction
+- leaked UI chrome
+- list / table serialization
 
-**Major Improvements:**
-- 🎯 **Smart File Naming**: Exported files now use conversation titles instead of generic names
-- 📄 **True PDF Support**: PDF exporter creates print-optimized HTML that converts perfectly to PDF
-- 🔍 **Better Message Detection**: Improved selectors to prevent duplicate messages
-- 🛡️ **CSP Compliant**: All exporters work within ChatGPT's security restrictions
+## Local Development
 
-## 📝 Previous Updates (v0.4.0)
+No build step is required.
 
-**New Features:**
-- 🆕 **Google Gemini Support**: Full conversation export for Gemini
-- 🔧 **Unified Codebase**: Shared logic and improvements across platforms
+Primary ways to test:
 
-**Enhanced Features (Both Platforms):**
-- ✅ Modern selector cascade with platform-specific optimizations
-- ✅ Platform-specific sender detection and content processing
-- ✅ Intelligent duplicate prevention across both platforms
-- ✅ Conversation title extraction for better file naming
-- ✅ Console logging for transparency and debugging
+1. Install or update the userscript and run it on a real ChatGPT conversation.
+2. Paste the console script into DevTools and compare output.
 
----
+When reviewing output, check at minimum:
+- correct title
+- correct turn boundaries
+- correct sender labels
+- preserved code block contents
+- readable list formatting
+- readable table formatting
+- no obvious ChatGPT UI chrome in the export
 
-## 🚀 Version History
+If you have saved artifacts such as exported markdown, page HTML, screenshots, or console logs, use those before guessing.
 
-- **v0.5.0** (Current) - Smart file naming, true PDF support, improved duplicate detection
-- **v0.4.0** - Added Google Gemini support, multi-platform architecture
-- **v0.3.0** - Major ChatGPT stability fixes, modern selectors, duplicate prevention
-- **v0.2.0** (Archived) - Original ChatGPT working version
+## Repository Notes
 
----
+- `AGENTS.md` contains maintenance guidance for agents working in this repo
+- the current priority is a reliable ChatGPT Markdown exporter, not broad multi-platform support
+- practical fixes are preferred over heavy abstractions
 
-## 📜 License
+## License
 
 [MIT](LICENSE)

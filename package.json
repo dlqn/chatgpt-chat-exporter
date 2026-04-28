@@ -1,21 +1,21 @@
 {
-  "name": "chatgpt-chat-exporter-master",
+  "name": "chatgpt-chat-exporter",
   "version": "1.0.0",
-  "description": "*Version: v0.4.0*",
-  "main": "exporter-html.js",
+  "description": "Browser-side ChatGPT conversation exporter focused on Markdown output.",
+  "main": "exporter-markdown.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/rashidazarang/chatgpt-chat-exporter.git"
+    "url": "git+https://github.com/dlqn/chatgpt-chat-exporter.git"
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "type": "commonjs",
   "bugs": {
-    "url": "https://github.com/rashidazarang/chatgpt-chat-exporter/issues"
+    "url": "https://github.com/dlqn/chatgpt-chat-exporter/issues"
   },
-  "homepage": "https://github.com/rashidazarang/chatgpt-chat-exporter#readme"
+  "homepage": "https://github.com/dlqn/chatgpt-chat-exporter#readme"
 }

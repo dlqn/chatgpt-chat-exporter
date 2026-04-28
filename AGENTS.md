@@ -23,8 +23,6 @@ These two files should stay behaviorally aligned:
 
 If you change extraction, message detection, serialization, filename rules, or download behavior in one, update the other unless there is a specific reason not to.
 
-Other files in the repo may be older experiments, alternate formats, archived versions, or documentation drift. Do not assume they reflect current behavior.
-
 ## Constraints
 
 - No build step is required.
